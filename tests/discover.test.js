@@ -114,4 +114,20 @@ describe('discoverServers', () => {
     assert.equal(found.url, 'https://api.githubcopilot.com/mcp/');
     rmSync(claudeDir, { recursive: true });
   });
+
+  test('detects HTTP server by url field without type or command', async () => {
+    const claudeDir = makeTempClaudeDir({
+      'settings.json': {
+        mcpServers: {
+          'url-only': { url: 'https://example.com/mcp' }
+        }
+      }
+    });
+    const servers = await discoverServers({ claudeDir, workDir: tmpdir() });
+    const found = servers.find(s => s.name === 'url-only');
+    assert.ok(found);
+    assert.equal(found.type, 'http');
+    assert.equal(found.url, 'https://example.com/mcp');
+    rmSync(claudeDir, { recursive: true });
+  });
 });

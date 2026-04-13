@@ -69,8 +69,7 @@ export async function discoverServers({
   for (const filePath of findFiles(pluginCacheDir, '.mcp.json')) {
     const content = readJson(filePath);
     if (!content) continue;
-    const mcpServers = content.mcpServers ?? content;
-    ingest(mcpServers, filePath);
+    ingest(content.mcpServers, filePath);
   }
 
   // Priority 4 (highest): <cwd>/.mcp.json
