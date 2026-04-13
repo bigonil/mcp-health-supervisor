@@ -41,7 +41,7 @@ function parseServerDef(name, def, source) {
   };
 }
 
-export async function discoverServers({
+export function discoverServers({
   claudeDir = join(homedir(), '.claude'),
   workDir = process.cwd(),
 } = {}) {
@@ -65,6 +65,7 @@ export async function discoverServers({
   ingest(globalMcp?.mcpServers, '.mcp.json');
 
   // Priority 3: plugin cache .mcp.json files
+  // Only the { mcpServers: {...} } wrapper format is supported (same as all other sources).
   const pluginCacheDir = join(claudeDir, 'plugins', 'cache');
   for (const filePath of findFiles(pluginCacheDir, '.mcp.json')) {
     const content = readJson(filePath);
