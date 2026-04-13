@@ -130,7 +130,9 @@ export function probe(serverDef, { timeoutMs = 30000 } = {}) {
             clearTimeout(timer);
             const responseMs = Date.now() - start;
             const toolCount = msg.result?.tools?.length ?? 0;
-            const status = responseMs < 10000 ? 'healthy' : 'slow';
+            const status = msg.error
+              ? 'error'
+              : responseMs < 10000 ? 'healthy' : 'slow';
             child.kill();
             resolve({
               name: serverDef.name,
