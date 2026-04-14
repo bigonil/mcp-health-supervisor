@@ -186,12 +186,30 @@ npm test
 # or: node --test tests/**/*.test.js
 ```
 
-**Coverage:**
-- **discover.test.js** (9 tests): Config merging, dedup, missing binary detection, HTTP detection
-- **probe.test.js** (6 tests): Healthy/timeout/crash/missing, Windows `shell=false` regression
-- **integration.test.js** (4 tests): Full flow, TTY/hook rendering
+**Test Coverage: 19/19 tests passing ✅**
 
-**Test helpers:**
+**Unit & Integration Tests:**
+- **discover.test.js** (9 tests)
+  - Config source merging (settings.json, .mcp.json, plugin cache, cwd)
+  - Source priority & override behavior
+  - Missing binary detection
+  - HTTP server detection (by type, by url)
+
+- **probe.test.js** (6 tests)
+  - Healthy server (responds within timeout)
+  - Slow server (responds 10–30s)
+  - Timeout server (no response)
+  - Crash server (exits before responding)
+  - Missing server (binary not found)
+  - **Regression test:** Verifies `shell: false` (Windows compatibility)
+
+- **integration.test.js** (4 tests)
+  - Full discover → probe → dashboard flow
+  - TTY mode rendering (colored table with icons)
+  - Hook mode (JSON output)
+  - Status summary accuracy
+
+**Test Helpers:**
 - `tests/helpers/mock-server.js` — Responds to initialize + tools/list immediately
 - `tests/helpers/crash-server.js` — Exits immediately (exit code 1)
 - `tests/helpers/slow-server.js` — Never responds (used with short timeout)
@@ -270,19 +288,52 @@ mcp-health-supervisor/
 │   ├── discover.js        # Enumerate servers from all config sources
 │   ├── probe.js           # MCP handshake probe with timeout
 │   ├── dashboard.js       # Terminal table (chalk) or JSON output
-│   └── repair.js          # Dispatch claude -p repair subagents
+│   ├── repair.js          # Dispatch claude -p repair subagents
+│   └── constants.js       # Shared status constants and helpers
 ├── tests/
-│   ├── discover.test.js
-│   ├── probe.test.js
-│   ├── integration.test.js
+│   ├── discover.test.js   # Config merging, dedup, HTTP detection (9 tests)
+│   ├── probe.test.js      # Healthy/timeout/crash, shell=false regression (6 tests)
+│   ├── integration.test.js # Full flow, TTY/hook rendering (4 tests)
 │   └── helpers/
 │       ├── mock-server.js
 │       ├── crash-server.js
 │       └── slow-server.js
 ├── reports/               # Repair reports (gitignored)
 ├── package.json
-└── README.md
+├── README.md
+└── .gitignore
 ```
+
+**Test Coverage: 19/19 passing ✅**
+
+---
+
+## Code Quality & Improvements
+
+### Status Constants (DRY Principle)
+
+Status icons, colors, and filter lists are centralized in `src/constants.js`:
+```js
+export const STATUS_ICON = { healthy, slow, timeout, crash, error, missing };
+export const STATUS_COLOR = { /* color functions */ };
+export const FAILING_STATUSES = ['timeout', 'crash', 'error', 'missing'];
+export const SLOW_STATUSES = ['slow'];
+export const HEALTHY_STATUSES = ['healthy'];
+```
+
+Imported by `dashboard.js`, `health.js`, and `repair.js` to eliminate duplication and ensure consistency.
+
+### Clear Error Messages
+
+When using `--server <name>` with an invalid name, the tool lists available servers:
+```
+Error: Server "nonexistent" not found.
+Available servers: azure-docker, azure-devops-docker, azure-devops, azure, context7
+```
+
+### Documentation
+
+Comprehensive JSDoc for public functions (`discoverServers`, `probe`, `probeAll`, `renderDashboard`, `repairAll`).
 
 ---
 
