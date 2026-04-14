@@ -1,22 +1,5 @@
 import chalk from 'chalk';
-
-const STATUS_ICON = {
-  healthy: chalk.green('🟢 OK     '),
-  slow:    chalk.yellow('🟡 SLOW   '),
-  timeout: chalk.red('🔴 TIMEOUT'),
-  crash:   chalk.red('🔴 CRASH  '),
-  error:   chalk.red('🔴 ERROR  '),
-  missing: chalk.gray('⚫ MISSING'),
-};
-
-const STATUS_COLOR = {
-  healthy: chalk.green,
-  slow:    chalk.yellow,
-  timeout: chalk.red,
-  crash:   chalk.red,
-  error:   chalk.red,
-  missing: chalk.gray,
-};
+import { STATUS_ICON, STATUS_COLOR, FAILING_STATUSES, SLOW_STATUSES, HEALTHY_STATUSES } from './constants.js';
 
 /**
  * Render the MCP fleet health dashboard.
@@ -29,11 +12,9 @@ const STATUS_COLOR = {
  * @param {boolean} [options.hookMode=false]  Emit JSON instead of table
  */
 export function renderDashboard(results, { hookMode = false } = {}) {
-  const failing = results.filter(r =>
-    ['timeout', 'crash', 'error', 'missing'].includes(r.status)
-  );
-  const slow = results.filter(r => r.status === 'slow');
-  const healthy = results.filter(r => r.status === 'healthy');
+  const failing = results.filter(r => FAILING_STATUSES.includes(r.status));
+  const slow = results.filter(r => SLOW_STATUSES.includes(r.status));
+  const healthy = results.filter(r => HEALTHY_STATUSES.includes(r.status));
 
   if (hookMode || !process.stdout.isTTY) {
     const summary = failing.length > 0

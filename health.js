@@ -12,6 +12,7 @@ import { discoverServers } from './src/discover.js';
 import { probeAll } from './src/probe.js';
 import { renderDashboard } from './src/dashboard.js';
 import { repairAll } from './src/repair.js';
+import { FAILING_STATUSES } from './src/constants.js';
 
 const args = process.argv.slice(2);
 const HOOK_MODE = args.includes('--hook');
@@ -27,7 +28,9 @@ async function main() {
   if (SINGLE_SERVER) {
     serverDefs = serverDefs.filter(d => d.name === SINGLE_SERVER);
     if (serverDefs.length === 0) {
-      console.error(`No server named "${SINGLE_SERVER}" found in config.`);
+      const available = discoverServers().map(s => s.name).join(', ');
+      console.error(`Error: Server "${SINGLE_SERVER}" not found.`);
+      console.error(`Available servers: ${available || '(none configured)'}`);
       process.exit(1);
     }
   }
@@ -46,18 +49,14 @@ async function main() {
 
   // 4. Repair failing servers (unless --probe-only)
   if (!PROBE_ONLY) {
-    const failing = results.filter(r =>
-      ['timeout', 'crash', 'error', 'missing'].includes(r.status)
-    );
+    const failing = results.filter(r => FAILING_STATUSES.includes(r.status));
     if (failing.length > 0) {
       await repairAll(results, serverDefs, { background: HOOK_MODE });
     }
   }
 
   // Exit with non-zero code if any servers are failing
-  const anyFailing = results.some(r =>
-    ['timeout', 'crash', 'error', 'missing'].includes(r.status)
-  );
+  const anyFailing = results.some(r => FAILING_STATUSES.includes(r.status));
   process.exit(anyFailing ? 1 : 0);
 }
 

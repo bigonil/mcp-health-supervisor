@@ -41,6 +41,20 @@ function parseServerDef(name, def, source) {
   };
 }
 
+/**
+ * Discover all configured MCP servers from four sources, with later sources overriding earlier.
+ *
+ * Sources (in priority order, lowest to highest):
+ * 1. ~/.claude/settings.json → .mcpServers
+ * 2. ~/.claude/.mcp.json → .mcpServers
+ * 3. ~/.claude/plugins/cache/**‌/.mcp.json (plugin cache, wrapped format only)
+ * 4. <cwd>/.mcp.json → .mcpServers (project-local)
+ *
+ * @param {object} [options]
+ * @param {string} [options.claudeDir] Claude config directory (default: ~/.claude)
+ * @param {string} [options.workDir] Working directory for project-local .mcp.json (default: cwd)
+ * @returns {ServerDef[]} Array of server definitions with commandMissing flag for missing binaries
+ */
 export function discoverServers({
   claudeDir = join(homedir(), '.claude'),
   workDir = process.cwd(),

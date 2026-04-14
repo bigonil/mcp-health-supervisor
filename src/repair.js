@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
+import { FAILING_STATUSES } from './constants.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -107,9 +108,7 @@ export function spawnRepairAgent(result, serverDef, { background = false } = {})
  * @param {boolean} [options.background=false]
  */
 export async function repairAll(results, serverDefs, { background = false } = {}) {
-  const failing = results.filter(r =>
-    ['timeout', 'crash', 'error', 'missing'].includes(r.status)
-  );
+  const failing = results.filter(r => FAILING_STATUSES.includes(r.status));
 
   const defsByName = Object.fromEntries(serverDefs.map(d => [d.name, d]));
 
