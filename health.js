@@ -40,8 +40,16 @@ async function main() {
   }
 
   // 2. Probe all in parallel (30s timeout in normal mode, configurable)
+  // Azure-auth servers need ~27s for their first token round-trip, so a 20s
+  // hook budget reported them as false timeouts. Overridable for slow links.
+  // In hook mode the probe must finish inside the SessionStart budget, so it
+  // uses a tighter default than the interactive CLI (which can afford to wait
+  // out a slow Azure token round-trip).
+  const envTimeout = parseInt(process.env.MCP_HEALTH_TIMEOUT_MS ?? '', 10);
   const results = await probeAll(serverDefs, {
-    timeoutMs: HOOK_MODE ? 20000 : 30000,
+    timeoutMs: Number.isInteger(envTimeout) && envTimeout > 0
+      ? envTimeout
+      : HOOK_MODE ? 20000 : 45000,
   });
 
   // 3. Render dashboard
@@ -55,12 +63,29 @@ async function main() {
     }
   }
 
-  // Exit with non-zero code if any servers are failing
+  // Unhealthy MCP servers are a finding, not a failure of this probe. As a
+  // SessionStart hook a non-zero exit is surfaced to the user as a hook error,
+  // so hook mode always reports success and lets the JSON payload carry the
+  // status. The CLI keeps a meaningful exit code for scripting.
   const anyFailing = results.some(r => FAILING_STATUSES.includes(r.status));
-  process.exit(anyFailing ? 1 : 0);
+
+  // In hook mode stderr is inherited from Claude Code. Anything written to it
+  // after we exit is reported as a SessionStart hook failure, so detach from
+  // the inherited handle before exiting and swallow late writes from any
+  // straggling child that outlived its tree-kill.
+  if (HOOK_MODE) {
+    process.stderr.write = () => true;
+  }
+  process.exit(HOOK_MODE ? 0 : anyFailing ? 1 : 0);
 }
 
 main().catch(err => {
-  console.error('mcp-health-supervisor error:', err.message);
-  process.exit(1);
+  // In hook mode the error goes to stdout as part of the JSON-ish payload:
+  // stderr is Claude Code's inherited handle and any write there is surfaced
+  // as a hook failure, which would hide the real message behind a generic one.
+  const msg = `mcp-health-supervisor error: ${err.message}`;
+  if (HOOK_MODE) console.log(JSON.stringify({ error: msg }));
+  else console.error(msg);
+  // Same reasoning: never fail the session start, even on an internal error.
+  process.exit(HOOK_MODE ? 0 : 1);
 });

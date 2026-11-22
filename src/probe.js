@@ -1,10 +1,125 @@
 import { spawn } from 'node:child_process';
+import { delimiter, join } from 'node:path';
+import { existsSync } from 'node:fs';
+
+const IS_WINDOWS = process.platform === 'win32';
+
+/**
+ * Resolve a bare command name to a concrete executable on Windows.
+ *
+ * Windows cannot exec a batch shim (npx.cmd, npm.cmd, tsx.cmd) via spawn() with
+ * shell:false — CreateProcess only runs real executables, so the call fails with
+ * ENOENT even though the shim is on PATH. We therefore walk PATH ourselves and
+ * return the first match, preferring a true .exe.
+ *
+ * A .cmd/.bat shim is run as `cmd.exe /d /s /c "<shim>" <args>` with shell:false,
+ * NOT via spawn's shell:true. shell:true concatenates the arg array without
+ * escaping, so a server arg containing & or | would be interpreted by cmd.exe.
+ *
+ * @param {string} command
+ * @returns {{ command: string, useShell: boolean }}
+ */
+export function resolveCommand(command) {
+  if (!IS_WINDOWS) return { command, useShell: false };
+
+  // Already an explicit path — let spawn deal with it, but a shim still needs cmd.exe.
+  if (command.includes('/') || command.includes('\\')) {
+    return { command, useShell: /\.(cmd|bat)$/i.test(command) };
+  }
+
+  if (/\.exe$/i.test(command)) return { command, useShell: false };
+
+  const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  // .exe first: a real executable never needs a shell.
+  for (const ext of ['.exe', '.cmd', '.bat']) {
+    for (const dir of dirs) {
+      const candidate = join(dir, command + ext);
+      if (existsSync(candidate)) {
+        return { command: candidate, useShell: ext !== '.exe' };
+      }
+    }
+  }
+
+  return { command, useShell: false };
+}
+
+/**
+ * Quote one argument for a cmd.exe command line.
+ *
+ * With `cmd /d /s /c "<line>"` cmd.exe strips the outer quotes and passes the
+ * rest through verbatim, so each argument only needs standard CreateProcess
+ * quoting. Caret-escaping cmd metacharacters here would be wrong: the carets
+ * are not consumed inside a quoted argument, so they would reach the server as
+ * literal characters, and escaping the wrapping quotes themselves produced the
+ * `"""C:\Program` parse failure that made every npx-based server time out.
+ *
+ * @param {string} arg
+ * @returns {string}
+ */
+function quoteForCmd(arg) {
+  const s = String(arg);
+  // Double any backslashes that precede a quote (or end the string), then
+  // escape the embedded quotes — the CreateProcess rules cmd.exe also follows.
+  const escaped = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1');
+  return `"${escaped}"`;
+}
+
+/**
+ * Build the (file, args) pair to hand to spawn() with shell:false.
+ *
+ * For a .cmd/.bat shim we invoke cmd.exe explicitly and pass a single verbatim
+ * command string, so no unescaped arg ever reaches the shell.
+ *
+ * @param {string} command
+ * @param {string[]} argv
+ * @returns {{ file: string, args: string[] }}
+ */
+export function buildSpawnArgs(command, argv = []) {
+  const { command: resolved, useShell } = resolveCommand(command);
+  if (!useShell) return { file: resolved, args: argv };
+
+  const line = [resolved, ...argv].map(quoteForCmd).join(' ');
+  const comspec = process.env.ComSpec || 'cmd.exe';
+  // /d skips AutoRun, /s makes cmd treat the whole tail as one quoted command.
+  return { file: comspec, args: ['/d', '/s', '/c', `"${line}"`] };
+}
+
+/**
+ * Terminate a probed server and everything it spawned.
+ *
+ * On Windows `child.kill()` only terminates the direct child. A server launched
+ * through a shim leaves a cmd.exe -> npx-cli.js -> server chain, and those
+ * grandchildren inherit this process's stderr handle: once the hook has exited
+ * they keep writing to it, which Claude Code reports as a SessionStart hook
+ * failure even though the hook itself exited 0. taskkill /T kills the tree.
+ *
+ * @param {import('node:child_process').ChildProcess} child
+ */
+function killTree(child) {
+  const pid = child.pid;
+  if (!IS_WINDOWS || !pid) {
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    return;
+  }
+  try {
+    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      detached: false,
+    }).on('error', () => {
+      try { child.kill(); } catch { /* already gone */ }
+    });
+  } catch {
+    try { child.kill(); } catch { /* already gone */ }
+  }
+}
 
 /**
  * Probe a single MCP server with a real initialize + tools/list handshake.
  *
- * Uses spawn() with shell:false (explicit Windows fix — shell:true with a list
- * arg breaks on Windows by stringifying the array into cmd.exe's command line).
+ * Windows note: we never pass the raw arg list to cmd.exe (that stringifies the
+ * array and breaks quoting). Instead resolveCommand() finds the real executable,
+ * and only a batch shim is routed through a shell.
  *
  * @param {object} serverDef
  * @param {object} [options]
@@ -12,6 +127,18 @@ import { spawn } from 'node:child_process';
  * @returns {Promise<object>} ProbeResult
  */
 export function probe(serverDef, { timeoutMs = 30000 } = {}) {
+  if (serverDef.unconfigured) {
+    return Promise.resolve({
+      name: serverDef.name,
+      status: 'unconfigured',
+      responseMs: null,
+      toolCount: null,
+      stderr: '',
+      exitCode: null,
+      error: `Unset environment variable(s): ${serverDef.missingVars.join(', ')}`,
+    });
+  }
+
   if (serverDef.commandMissing) {
     return Promise.resolve({
       name: serverDef.name,
@@ -33,11 +160,14 @@ export function probe(serverDef, { timeoutMs = 30000 } = {}) {
     const stderrChunks = [];
     let responded = false;
 
-    // KEY: shell: false prevents cmd.exe wrapping on Windows
-    const child = spawn(serverDef.command, serverDef.args, {
+    // Resolve batch shims (npx.cmd etc.) so CreateProcess can actually run them.
+    const { file, args } = buildSpawnArgs(serverDef.command, serverDef.args);
+    const child = spawn(file, args, {
       env: { ...process.env, ...serverDef.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
+      windowsVerbatimArguments: file.toLowerCase().endsWith('cmd.exe'),
+      windowsHide: true,
     });
 
     child.stderr.on('data', d => stderrChunks.push(d.toString()));
@@ -45,7 +175,7 @@ export function probe(serverDef, { timeoutMs = 30000 } = {}) {
     const timer = setTimeout(() => {
       if (!responded) {
         responded = true;
-        child.kill('SIGKILL');
+        killTree(child);
         resolve({
           name: serverDef.name,
           status: 'timeout',
@@ -133,7 +263,7 @@ export function probe(serverDef, { timeoutMs = 30000 } = {}) {
             const status = msg.error
               ? 'error'
               : responseMs < 10000 ? 'healthy' : 'slow';
-            child.kill();
+            killTree(child);
             resolve({
               name: serverDef.name,
               status,
